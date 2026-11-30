@@ -2,7 +2,7 @@
 ;;; PROGRAM NAME: GAJIGWAN_CP.LSP
 ;;; AUTHOR: 25-Year Senior AutoLISP & 3D CAD Engineer
 ;;; ENCODING: ANSI (CP949)
-;;; LAST MODIFIED: 2026-11-26 21:10:51
+;;; LAST MODIFIED: 2026-11-30 20:33:00
 ;;; [VERSION HISTORY & ROLLBACK LOG]
 ;;; v1.0 (2026-11-26 21:10:51): Initial release - Branch pipe (Gajigwan) bending & flat
 ;;;   pattern cutting plan generator integrated with Dooshin CP form.
@@ -21,6 +21,8 @@
 ;;; v1.7 (2026-11-26 21:10:51): Added Korean command alias c:가지관 -> c:GAJIGWAN.
 ;;; v1.8 (2026-11-26 21:10:51): Centerlines (CL) dynamically placed at exact saddle peaks
 ;;;   and valleys regardless of seam rotation angle.
+;;; v1.9 (2026-11-30 20:33:00): Pick-text-from-screen for CUSTOMER/PROJECT/DWG NO.
+;;;   gj-pick-text helper + pick buttons in DCL + done_dialog 101/102/103 loop.
 ;;; ==============================================================================
 
 (vl-load-com)
@@ -148,6 +150,38 @@
     (command "_.DIMLINEAR" "_non" (list (car p1) (cadr p1) 0.0)
                            "_non" (list (car p2) (cadr p2) 0.0)
                            "_non" (list (car pText) (cadr pText) 0.0))
+  )
+)
+
+;;; Helper: Pick TEXT or MTEXT entity from screen, return plain string (nil on failure)
+(defun gj-pick-text ( / sel ent ed dxftype raw )
+  (setq sel (entsel "\nSelect TEXT/MTEXT on screen: "))
+  (if sel
+    (progn
+      (setq ent (car sel) ed (entget ent))
+      (setq dxftype (cdr (assoc 0 ed)))
+      (cond
+        ((= dxftype "TEXT")
+         (cdr (assoc 1 ed)))
+        ((= dxftype "MTEXT")
+         (setq raw (cdr (assoc 1 ed)))
+         ;; Strip MTEXT font control group {\fXXX;} prefix if present
+         (if (and raw (> (strlen raw) 0))
+           (progn
+             (if (= (substr raw 1 2) "{\\")
+               (setq raw (substr raw (+ 2 (vl-string-search "}" raw))))
+             )
+             (vl-string-trim "{}\\P " raw)
+           )
+           raw
+         ))
+        (T
+         (princ "\n[PICK] Selected entity is not TEXT or MTEXT.")
+         nil
+        )
+      )
+    )
+    nil
   )
 )
 
@@ -801,9 +835,18 @@
           "  label = \"두신이엔지 가지관 단품가공도 & 전개도 생성기 (v1.6)\";"
           "  : boxed_column {"
           "    label = \"표제란 정보 (Title Block)\";"
-          "    : edit_box { key = \"cust\"; label = \"CUSTOMER:\"; edit_width = 26; }"
-          "    : edit_box { key = \"proj\"; label = \"PROJECT:\"; edit_width = 26; }"
-          "    : edit_box { key = \"dwgno\"; label = \"DWG NO.:\"; edit_width = 26; }"
+          "    : row {"
+          "      : edit_box { key = \"cust\"; label = \"CUSTOMER:\"; edit_width = 20; }"
+          "      : button { key = \"btn_pick_cust\"; label = \"Pick\"; fixed_width = true; width = 5; }"
+          "    }"
+          "    : row {"
+          "      : edit_box { key = \"proj\"; label = \"PROJECT:\"; edit_width = 20; }"
+          "      : button { key = \"btn_pick_proj\"; label = \"Pick\"; fixed_width = true; width = 5; }"
+          "    }"
+          "    : row {"
+          "      : edit_box { key = \"dwgno\"; label = \"DWG NO.:\"; edit_width = 20; }"
+          "      : button { key = \"btn_pick_dwgno\"; label = \"Pick\"; fixed_width = true; width = 5; }"
+          "    }"
           "    : row {"
           "      : edit_box { key = \"page\"; label = \"페이지 (NO.):\"; edit_width = 8; }"
           "      : edit_box { key = \"qty\"; label = \"수량 (EA):\"; edit_width = 8; }"
@@ -852,7 +895,7 @@
 )
 
 ;;; Interactive Command (DCL Dialog): GAJIGWAN
-(defun c:GAJIGWAN ( / dclPath dclId res pt
+(defun c:GAJIGWAN ( / dclPath dclId res pt pickRes
                       vCust vProj vDwg vPage vQty vMain vBranch vThk vH vSeam vFscale vSeg
                       qInt mVal bVal tVal hVal seamVal fVal segInt )
   ;; Initialize persistent defaults
@@ -869,6 +912,9 @@
   (if (null *gj-last-fscale*) (setq *gj-last-fscale* "0"))
   (if (null *gj-last-seg*) (setq *gj-last-seg* "0"))
 
+  ;; Loop so Pick buttons can dismiss, pick on screen, then reopen dialog
+  (setq res 101)
+  (while (> res 100)
   (setq dclPath (gj-write-dcl))
   (setq dclId (load_dialog dclPath))
   (if (or (null dclId) (< dclId 0))
@@ -884,6 +930,22 @@
         )
         (progn
           (set_tile "cust" *gj-last-cust*)
+
+          ;; Handle pick-from-screen buttons (101=CUST 102=PROJ 103=DWGNO)
+          (cond
+            ((= res 101)
+             (setq pickRes (gj-pick-text))
+             (if pickRes (setq *gj-last-cust* pickRes))
+            )
+            ((= res 102)
+             (setq pickRes (gj-pick-text))
+             (if pickRes (setq *gj-last-proj* pickRes))
+            )
+            ((= res 103)
+             (setq pickRes (gj-pick-text))
+             (if pickRes (setq *gj-last-dwg* pickRes))
+            )
+          )
           (set_tile "proj" *gj-last-proj*)
           (set_tile "dwgno" *gj-last-dwg*)
           (set_tile "page" *gj-last-page*)
@@ -899,6 +961,10 @@
 
           (action_tile "dBranch" "(gj-update-rec)")
           (action_tile "thk" "(gj-update-rec)")
+
+          (action_tile "btn_pick_cust"  "(done_dialog 101)")
+          (action_tile "btn_pick_proj"  "(done_dialog 102)")
+          (action_tile "btn_pick_dwgno" "(done_dialog 103)")
 
           (action_tile "accept"
             (strcat
@@ -957,6 +1023,7 @@
       )
     )
   )
+  )  ; end (while (> res 100))
   (princ)
 )
 
