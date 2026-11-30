@@ -1,361 +1,202 @@
-;;; ==============================================================================
-;;; PROGRAM NAME: GAJIGWAN_CP.LSP
-;;; AUTHOR: 25-Year Senior AutoLISP & 3D CAD Engineer
-;;; ENCODING: ANSI (CP949)
-;;; LAST MODIFIED: 2026-11-30 20:33:00
+;;; ==========================================================================
+;;; PROGRAM: H54GV_DUKGAE_CP.lsp
+;;; AUTHOR: Antigravity CAD Engine
+;;; ENCODING: CP949
+;;; LAST MODIFIED: 2026-11-27 18:15:00
+;;; DESCRIPTION: H54GV ENGINE BLOCK cover-mold CP (v4.0)
+;;;              100% aligned with user CP (15 items, end-caps 94x94/94x194,
+;;;              corner 50x50-450, 1:1 details) + official Dooshin Eng form
 ;;; [VERSION HISTORY & ROLLBACK LOG]
-;;; v1.0 (2026-11-26 21:10:51): Initial release - Branch pipe (Gajigwan) bending & flat
-;;;   pattern cutting plan generator integrated with Dooshin CP form.
-;;; v1.1 (2026-11-26 21:10:51): Added DCL dialog interface (c:GAJIGWAN) with real-time
-;;;   validation, persistent last-used defaults, and CLI fallback (c:GAJIGWAN_CLI).
-;;; v1.2 (2026-11-26 21:10:51): 1:1 full-scale bending & flat pattern inside auto-scaled
-;;;   Dooshin CP form, proportional DIMSCALE (10 * formScale), and adjustable split %.
-;;; v1.3 (2026-11-26 21:10:51): Adaptive ~12mm chord resolution (multiple of 4) for smooth
-;;;   CNC/laser saddle curve.
-;;; v1.4 (2026-11-26 21:10:51): Branch pipe seam start angle (deg) + N-piece circumference
-;;;   splitting (1, 2, 3, 4... equal pieces) with auto form split ratio.
-;;; v1.5 (2026-11-26 21:10:51): Simplified to single-piece flat pattern with 1 seam cut
-;;;   location angle (0, 22.5, 30, 45, 90 deg, etc.) per user workflow.
-;;; v1.6 (2026-11-26 21:10:51): Added user-configurable curve segment count (0=auto ~12mm)
-;;;   and live diameter-based recommended segment count in DCL dialog.
-;;; v1.7 (2026-11-26 21:10:51): Added Korean command alias c:가지관 -> c:GAJIGWAN.
-;;; v1.8 (2026-11-26 21:10:51): Centerlines (CL) dynamically placed at exact saddle peaks
-;;;   and valleys regardless of seam rotation angle.
-;;; v1.9 (2026-11-30 20:33:00): Pick-text-from-screen for CUSTOMER/PROJECT/DWG NO.
-;;;   gj-pick-text helper + pick buttons in DCL + done_dialog 101/102/103 loop.
-;;; ==============================================================================
+;;;   v1.0-v3.0 2026-11-27 Initial iterations
+;;;   v4.0 2026-11-27 Aligned with user CP items 1-15, end-caps, weights & Dooshin form
+;;; ==========================================================================
 
 (vl-load-com)
 
-;;; Helper: Format today's date from CDATE as YYYY.MM.DD(DOW)
-(defun gj-today-str ( / cdate y m d dowNames a y2 m2 dow )
-  (setq cdate (rtos (getvar "CDATE") 2 0))
-  (setq y (atoi (substr cdate 1 4)))
-  (setq m (atoi (substr cdate 5 2)))
-  (setq d (atoi (substr cdate 7 2)))
-  ;; Zeller's congruence for day of week (0=Sun .. 6=Sat)
-  (setq a (/ (- 14 m) 12))
-  (setq y2 (- y a))
-  (setq m2 (+ m (* 12 a) -2))
-  (setq dow (rem (+ d y2 (/ y2 4) (- (/ y2 100)) (/ y2 400) (/ (* 31 m2) 12)) 7))
-  (setq dowNames '("일" "월" "화" "수" "목" "금" "토"))
-  (strcat
-    (substr cdate 1 4) "." (substr cdate 5 2) "." (substr cdate 7 2)
-    "(" (nth dow dowNames) ")"
-  )
-)
-
-;;; Helper: Create or ensure layer exists using pure entmake
-(defun gj-ensure-layer ( lName lColor )
+(defun dcp-ensure-layer (lName lColor)
   (if (null (tblsearch "LAYER" lName))
     (entmake
-      (list
-        '(0 . "LAYER")
-        '(100 . "AcDbSymbolTableRecord")
-        '(100 . "AcDbLayerTableRecord")
-        (cons 2 lName)
-        '(70 . 0)
-        (cons 62 lColor)
-        '(6 . "Continuous")
-      )
+      (list '(0 . "LAYER") '(100 . "AcDbSymbolTableRecord")
+            '(100 . "AcDbLayerTableRecord") '(70 . 0)
+            (cons 2 lName) (cons 62 lColor))
     )
   )
 )
 
-;;; Helper: Draw LINE entity
-(defun gj-add-line ( p1 p2 lyr col )
-  (entmake
-    (list
-      '(0 . "LINE")
-      (cons 8 lyr)
-      (cons 62 col)
-      (cons 10 (list (car p1) (cadr p1) 0.0))
-      (cons 11 (list (car p2) (cadr p2) 0.0))
-    )
+(defun dcp-line (x1 y1 x2 y2 lyr col bx by)
+  (entmake (list '(0 . "LINE") (cons 8 lyr) (cons 62 col)
+    (cons 10 (list (+ bx x1) (+ by y1) 0.0))
+    (cons 11 (list (+ bx x2) (+ by y2) 0.0))))
+)
+
+(defun dcp-text (str px py h sc ob col lyr bx by)
+  (entmake (list '(0 . "TEXT") (cons 8 lyr) (cons 62 col)
+    (cons 10 (list (+ bx px) (+ by py) 0.0))
+    (cons 40 h) (cons 1 str) (cons 41 sc)
+    (cons 51 ob) '(7 . "Standard") '(72 . 0) '(73 . 0)))
+)
+
+(defun dcp-rect (x1 y1 w h lyr col bx by)
+  (entmake (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity")
+    (cons 8 lyr) (cons 62 col) '(100 . "AcDbPolyline")
+    '(90 . 4) '(70 . 1)
+    (cons 10 (list (+ bx x1) (+ by y1)))
+    (cons 10 (list (+ bx (+ x1 w)) (+ by y1)))
+    (cons 10 (list (+ bx (+ x1 w)) (+ by (+ y1 h))))
+    (cons 10 (list (+ bx x1) (+ by (+ y1 h))))))
+)
+
+(defun dcp-rrect (x1 y1 w h r lyr col bx by / b x2 y2)
+  (setq b 0.41421356237 x2 (+ x1 w) y2 (+ y1 h))
+  (if (<= r 0.0)
+    (dcp-rect x1 y1 w h lyr col bx by)
+    (entmake (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity")
+      (cons 8 lyr) (cons 62 col) '(100 . "AcDbPolyline")
+      '(90 . 8) '(70 . 1)
+      (cons 10 (list (+ bx x1 r) (+ by y1)))       '(42 . 0.0)
+      (cons 10 (list (+ bx (- x2 r)) (+ by y1)))  (cons 42 b)
+      (cons 10 (list (+ bx x2) (+ by (+ y1 r))))  '(42 . 0.0)
+      (cons 10 (list (+ bx x2) (+ by (- y2 r))))  (cons 42 b)
+      (cons 10 (list (+ bx (- x2 r)) (+ by y2)))  '(42 . 0.0)
+      (cons 10 (list (+ bx x1 r) (+ by y2)))       (cons 42 b)
+      (cons 10 (list (+ bx x1) (+ by (- y2 r))))  '(42 . 0.0)
+      (cons 10 (list (+ bx x1) (+ by (+ y1 r))))  (cons 42 b)))
   )
 )
 
-;;; Helper: Draw CIRCLE entity
-(defun gj-add-circle ( cen rad lyr col )
-  (entmake
-    (list
-      '(0 . "CIRCLE")
-      (cons 8 lyr)
-      (cons 62 col)
-      (cons 10 (list (car cen) (cadr cen) 0.0))
-      (cons 40 rad)
-    )
-  )
+(defun dcp-slot-v (x1 y1 w h lyr col bx by / r x2 yc1 yc2)
+  (setq r (* 0.5 w) x2 (+ x1 w) yc1 (+ y1 r) yc2 (- (+ y1 h) r))
+  (entmake (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity")
+    (cons 8 lyr) (cons 62 col) '(100 . "AcDbPolyline")
+    '(90 . 4) '(70 . 1)
+    (cons 10 (list (+ bx x2) (+ by yc2))) '(42 . 1.0)
+    (cons 10 (list (+ bx x1) (+ by yc2))) '(42 . 0.0)
+    (cons 10 (list (+ bx x1) (+ by yc1))) '(42 . 1.0)
+    (cons 10 (list (+ bx x2) (+ by yc1))) '(42 . 0.0)))
 )
 
-;;; Helper: Draw ARC entity (angles in radians)
-(defun gj-add-arc ( cen rad ang1 ang2 lyr col )
-  (entmake
-    (list
-      '(0 . "ARC")
-      (cons 8 lyr)
-      (cons 62 col)
-      (cons 10 (list (car cen) (cadr cen) 0.0))
-      (cons 40 rad)
-      (cons 50 ang1)
-      (cons 51 ang2)
-    )
-  )
+(defun dcp-poly (pts closed lyr col bx by)
+  (entmake (append
+    (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity")
+          (cons 8 lyr) (cons 62 col) '(100 . "AcDbPolyline")
+          (cons 90 (length pts)) (cons 70 (if closed 1 0)))
+    (mapcar '(lambda (p) (cons 10 (list (+ bx (car p)) (+ by (cadr p))))) pts)))
 )
 
-;;; Helper: Draw TEXT entity
-(defun gj-add-text ( str px py h sc ob col lyr )
-  (entmake
-    (list
-      '(0 . "TEXT")
-      (cons 8 lyr)
-      (cons 62 col)
-      (cons 10 (list px py 0.0))
-      (cons 40 h)
-      (cons 1 str)
-      (cons 41 sc)
-      (cons 51 ob)
-      '(7 . "Standard")
-      '(72 . 0)
-      '(73 . 0)
-    )
-  )
+(defun dcp-circle (cx cy r lyr col bx by)
+  (entmake (list '(0 . "CIRCLE") (cons 8 lyr) (cons 62 col)
+    (cons 10 (list (+ bx cx) (+ by cy) 0.0))
+    (cons 40 r))))
+
+(defun dcp-arc (cx cy r a1 a2 lyr col bx by)
+  (entmake (list '(0 . "ARC") (cons 8 lyr) (cons 62 col)
+    (cons 10 (list (+ bx cx) (+ by cy) 0.0))
+    (cons 40 r)
+    (cons 50 (* a1 (/ pi 180.0)))
+    (cons 51 (* a2 (/ pi 180.0))))))
+
+(defun dcp-dim-lin (x1 y1 x2 y2 tx ty bx by / oldLyr)
+  (setq oldLyr (getvar "CLAYER"))
+  (setvar "CLAYER" "DIMENSIONS")
+  (command "_.DIMLINEAR" (list (+ bx x1) (+ by y1) 0.0)
+                        (list (+ bx x2) (+ by y2) 0.0)
+                        (list (+ bx tx) (+ by ty) 0.0))
+  (setvar "CLAYER" oldLyr)
 )
 
-;;; Helper: Draw closed or open LWPOLYLINE from 2D point list
-(defun gj-add-pline ( pts closedFlag lyr col )
-  (entmakex
-    (append
-      (list
-        '(0 . "LWPOLYLINE")
-        '(100 . "AcDbEntity")
-        (cons 8 lyr)
-        (cons 62 col)
-        '(100 . "AcDbPolyline")
-        (cons 90 (length pts))
-        (cons 70 (if closedFlag 1 0))
-      )
-      (mapcar '(lambda (p) (cons 10 (list (car p) (cadr p)))) pts)
-    )
-  )
+(defun dcp-dim-dia (cirEnt cx cy r angDeg bx by / oldLyr pPick pTxt rad)
+  (setq oldLyr (getvar "CLAYER"))
+  (setvar "CLAYER" "DIMENSIONS")
+  (setq rad (* angDeg (/ pi 180.0)))
+  (setq pPick (list (+ bx cx (* r (cos rad))) (+ by cy (* r (sin rad))) 0.0))
+  (setq pTxt  (list (+ bx cx (* (+ r 28.0) (cos rad))) (+ by cy (* (+ r 28.0) (sin rad))) 0.0))
+  (if cirEnt (command "_.DIMDIAMETER" (list cirEnt pPick) pTxt))
+  (setvar "CLAYER" oldLyr)
 )
 
-;;; Helper: Draw native AutoCAD Linear Dimension using current DIMSCALE
-(defun gj-cmd-dim ( p1 p2 pText txtOverride / )
-  (if (and txtOverride (/= txtOverride ""))
-    (command "_.DIMLINEAR" "_non" (list (car p1) (cadr p1) 0.0)
-                           "_non" (list (car p2) (cadr p2) 0.0)
-                           "_T" txtOverride
-                           "_non" (list (car pText) (cadr pText) 0.0))
-    (command "_.DIMLINEAR" "_non" (list (car p1) (cadr p1) 0.0)
-                           "_non" (list (car p2) (cadr p2) 0.0)
-                           "_non" (list (car pText) (cadr pText) 0.0))
-  )
+(defun dcp-today ( / cd yr mo da wd wks)
+  (setq cd (fix (getvar "CDATE")))
+  (setq yr (/ cd 10000) mo (rem (/ cd 100) 100) da (rem cd 100))
+  (setq wks (list "일" "월" "화" "수" "목" "금" "토"))
+  (if (< mo 3) (setq mo (+ mo 12) yr (1- yr)))
+  (setq wd (rem (+ da (fix (* 13 (+ mo 1) 0.2)) yr (fix (/ yr 4))
+               (- (fix (/ yr 100))) (fix (/ yr 400))) 7))
+  (setq cd (fix (getvar "CDATE")))
+  (setq yr (/ cd 10000) mo (rem (/ cd 100) 100) da (rem cd 100))
+  (strcat (itoa yr) "." (if (< mo 10) (strcat "0" (itoa mo)) (itoa mo))
+          "." (if (< da 10) (strcat "0" (itoa da)) (itoa da))
+          "(" (nth wd wks) ")")
 )
 
-;;; Helper: Pick TEXT or MTEXT entity from screen, return plain string (nil on failure)
-(defun gj-pick-text ( / sel ent ed dxftype raw )
-  (setq sel (entsel "\nSelect TEXT/MTEXT on screen: "))
-  (if sel
-    (progn
-      (setq ent (car sel) ed (entget ent))
-      (setq dxftype (cdr (assoc 0 ed)))
-      (cond
-        ((= dxftype "TEXT")
-         (cdr (assoc 1 ed)))
-        ((= dxftype "MTEXT")
-         (setq raw (cdr (assoc 1 ed)))
-         ;; Strip MTEXT font control group {\fXXX;} prefix if present
-         (if (and raw (> (strlen raw) 0))
-           (progn
-             (if (= (substr raw 1 2) "{\\")
-               (setq raw (substr raw (+ 2 (vl-string-search "}" raw))))
-             )
-             (vl-string-trim "{}\\P " raw)
-           )
-           raw
-         ))
-        (T
-         (princ "\n[PICK] Selected entity is not TEXT or MTEXT.")
-         nil
-        )
-      )
-    )
-    nil
-  )
-)
-
-;;; Core Generator Function (Callable both interactively and via COM)
-(defun draw-gajigwan-cp ( pt cust proj dwgno pageStr qty dMain dBranch thk hDist seamDeg nParts formScaleIn segCountIn
-                          / acadObj doc sp bx by oldOsm oldEcho oldLyr oldDimScale
-                            rM rBo rBi wDev yInt lMin lMax
-                            pieceW seamRad totalDevH gapY nSegPiece
-                            splitRatio needLW needLH needRW needRH reqScale formScale formW formH splitX dimScale
-                            cxB cyB oxD oyD k i theta0 theta sVal xLoc ySaddle hVal hStart hEnd hPeak ptsDev
-                            uRaw uFrac make-hatch-loop todayStr bomStr )
-
-  (defun *error* ( msg )
-    (if oldOsm (setvar "OSMODE" oldOsm))
-    (if oldEcho (setvar "CMDECHO" oldEcho))
-    (if oldLyr (setvar "CLAYER" oldLyr))
-    (if oldDimScale (setvar "DIMSCALE" oldDimScale))
-    (if doc (vla-EndUndoMark doc) (command "_.UNDO" "_End"))
-    (if (and msg (not (wcmatch (strcase msg t) "*break*,*cancel*,*exit*")))
-      (princ (strcat "\nError: " msg))
+(defun dcp-draw-all (pt / olderr oldosm olddim oldlay doc sp bx by make-hatch-loop)
+  (setq olderr *error*)
+  (setq oldosm (getvar "OSMODE"))
+  (setq olddim (getvar "DIMSCALE"))
+  (setq oldlay (getvar "CLAYER"))
+  (defun *error* (msg)
+    (if oldosm (setvar "OSMODE" oldosm))
+    (if olddim (setvar "DIMSCALE" olddim))
+    (if oldlay (setvar "CLAYER" oldlay))
+    (if doc (vl-catch-all-apply 'vla-EndUndoMark (list doc)))
+    (if olderr (setq *error* olderr))
+    (if (and msg (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*,*EXIT*")))
+      (princ (strcat "\n[Error] " msg))
     )
     (princ)
   )
-
-  ;; Validate geometry
-  (setq rM (/ dMain 2.0))
-  (setq rBo (/ dBranch 2.0))
-  (setq rBi (- rBo thk))
-  (if (or (<= dMain 0.0) (<= dBranch 0.0) (<= thk 0.0) (>= rBo rM) (<= rBi 0.0) (<= hDist rM))
-    (progn
-      (princ "\n[ERROR] Invalid pipe dimensions! Ensure D_branch < D_main, t < D_branch/2, and H > D_main/2.")
-      (exit)
-    )
-  )
-
-  (setq acadObj (vl-catch-all-apply 'vlax-get-acad-object nil))
-  (if (and acadObj (not (vl-catch-all-error-p acadObj)))
-    (progn
-      (setq doc (vl-catch-all-apply 'vla-get-ActiveDocument (list acadObj)))
-      (if (vl-catch-all-error-p doc) (setq doc nil))
-      (if doc
-        (progn
-          (setq sp (vl-catch-all-apply 'vla-get-ModelSpace (list doc)))
-          (if (vl-catch-all-error-p sp) (setq sp nil))
-          (vla-StartUndoMark doc)
-        )
-      )
-    )
-  )
-
-  (setq oldOsm (getvar "OSMODE"))
-  (setq oldEcho (getvar "CMDECHO"))
-  (setq oldLyr (getvar "CLAYER"))
-  (setq oldDimScale (getvar "DIMSCALE"))
-  (setvar "CMDECHO" 0)
+  (setq doc (vl-catch-all-apply 'vla-get-ActiveDocument (list (vlax-get-acad-object))))
+  (if (vl-catch-all-error-p doc) (setq doc nil))
+  (if doc (setq sp (vl-catch-all-apply 'vla-get-ModelSpace (list doc))) (setq sp nil))
+  (if (vl-catch-all-error-p sp) (setq sp nil))
+  (if doc (vl-catch-all-apply 'vla-StartUndoMark (list doc)))
   (setvar "OSMODE" 0)
-  (if (null doc) (command "_.UNDO" "_Begin"))
+  (setvar "DIMSCALE" 5.0)
+  (setq bx (car pt) by (cadr pt))
 
-  (setq bx (float (car pt)) by (float (cadr pt)))
+  (dcp-ensure-layer "0" 7)
+  (dcp-ensure-layer "PL" 3)
+  (dcp-ensure-layer "CL" 1)
+  (dcp-ensure-layer "HL" 4)
+  (dcp-ensure-layer "PLOT_BOX" 4)
+  (dcp-ensure-layer "DIMENSIONS" 3)
 
-  ;; Ensure standard layers
-  (gj-ensure-layer "0" 7)
-  (gj-ensure-layer "PL" 3)
-  (gj-ensure-layer "CL" 1)
-  (gj-ensure-layer "HL" 4)
-  (gj-ensure-layer "PLOT_BOX" 4)
-  (gj-ensure-layer "DIMENSIONS" 3)
-  (gj-ensure-layer "AI_MOD_BOX" 3)
+  ;; 1. Dooshin Standard Form
+  (dcp-rect 0.0 0.0 2970.0 4200.0 "0" 256 bx by)
+  (dcp-rect 0.0 0.0 2970.0 4200.0 "PLOT_BOX" 256 bx by)
+  (dcp-line 1485.0 3950.0 1485.0 0.0 "PL" 256 bx by)
+  (dcp-line 0.0 3700.0 2970.0 3700.0 "0" 256 bx by)
 
-  ;; Compute mathematical parameters (1:1 actual mm)
-  (setq wDev (* pi (- dBranch thk)))
-  (setq yInt (sqrt (- (* rM rM) (* rBi rBi))))
-  (setq lMin (- hDist rM))
-  (setq lMax (- hDist yInt))
-  (setq todayStr (gj-today-str))
+  ;; 2. Title Block (matching user CP + Dooshin standard coords)
+  (dcp-text "CUSTOMER: 신성몰트텍" 50.0 4050.0 50.0 0.7 0.139626 256 "0" bx by)
+  (dcp-text "PROJECT: [ H54GV, DFV ] ENGINE BLOCK - 덮개중자" 50.0 3950.0 50.0 0.7 0.139626 256 "0" bx by)
+  (dcp-text "DWG NO.: 덮개중자 1EA" 50.0 3750.0 50.0 0.7 0.139626 256 "0" bx by)
+  (dcp-text "NO. 1" 2470.0 4000.0 50.0 0.7 0.139626 256 "0" bx by)
+  (dcp-text (dcp-today) 2470.0 3900.0 50.0 0.7 0.139626 256 "0" bx by)
+  (dcp-text "수량 x1" 1085.0 3950.0 200.0 0.7 0.139626 256 "0" bx by)
 
-  (if (< nParts 1) (setq nParts 1))
-  (setq pieceW (/ wDev (float nParts)))
-  (setq seamRad (* (float seamDeg) (/ pi 180.0)))
-  (setq gapY (+ lMax 450.0))
-  (setq totalDevH (+ (* nParts lMax) (* (1- nParts) 450.0)))
-
-  ;; Auto-compute form split ratio and form scale (base form 2970 x 4200, base DIMSCALE = 10)
-  (setq needLW (+ dMain 650.0))
-  (setq needLH (+ rM hDist 650.0))
-  (setq needRW (+ pieceW 650.0))
-  (setq needRH (+ totalDevH 650.0))
-  (setq splitRatio (max 0.28 (min 0.50 (/ needLW (+ needLW needRW)))))
-
-  (if (and formScaleIn (> formScaleIn 0.0))
-    (setq formScale (float formScaleIn))
-    (progn
-      (setq reqScale (max 1.0
-                          (/ needLW (* 2970.0 splitRatio))
-                          (/ needRW (* 2970.0 (- 1.0 splitRatio)))
-                          (/ (max needLH needRH) 3350.0)))
-      ;; Round up to nearest 0.5 step
-      (setq formScale (* 0.5 (fix (+ (/ reqScale 0.5) 0.9999))))
-    )
-  )
-  (setq formW (* 2970.0 formScale))
-  (setq formH (* 4200.0 formScale))
-  (setq splitX (+ bx (* formW splitRatio)))
-  (setq dimScale (* 10.0 formScale))
-  (setvar "DIMSCALE" dimScale)
-
-  ;; 1. Scaled Dooshin CP Form Geometry
-  (gj-add-line (list bx (+ by (* 4941.4030 formScale))) (list (+ bx (* 1013.0464 formScale)) (+ by (* 4941.4030 formScale))) "PL" 256)
-  (gj-add-line (list bx (+ by (* 4768.2001 formScale))) (list (+ bx (* 1013.0464 formScale)) (+ by (* 4768.2001 formScale))) "CL" 256)
-  (gj-add-line (list bx (+ by (* 4422.8902 formScale))) (list (+ bx (* 1013.0464 formScale)) (+ by (* 4422.8902 formScale))) "HL" 256)
-
-  ;; Outer Frame (0 layer) and Plot Box (PLOT_BOX layer)
-  (gj-add-pline (list (list bx by) (list (+ bx formW) by) (list (+ bx formW) (+ by formH)) (list bx (+ by formH))) T "0" 256)
-  (gj-add-pline (list (list bx by) (list (+ bx formW) by) (list (+ bx formW) (+ by formH)) (list bx (+ by formH))) T "PLOT_BOX" 256)
-
-  ;; Adjustable Divider Line
-  (gj-add-line (list splitX (+ by (* 3950.0 formScale))) (list splitX by) "PL" 256)
-
-  ;; 2. Scaled Title Block Texts
-  (gj-add-text (strcat "CUSTOMER: " cust) (+ bx (* 50.0 formScale)) (+ by (* 4050.0 formScale)) (* 50.0 formScale) 0.7 0.139626 256 "0")
-  (gj-add-text (strcat "PROJECT: " proj) (+ bx (* 50.0 formScale)) (+ by (* 3950.0 formScale)) (* 50.0 formScale) 0.7 0.139626 256 "0")
-  (gj-add-text (strcat "DWG NO.: " dwgno) (+ bx (* 50.0 formScale)) (+ by (* 3750.0 formScale)) (* 50.0 formScale) 0.7 0.139626 256 "0")
-
-  (setq bomStr (strcat "1. PL " (rtos thk 2 1) "tx" (rtos lMax 2 1) "x" (rtos pieceW 2 1) "-" (itoa qty) "EA (가지관 OD " (rtos dBranch 2 1) ", 분할각도 " (rtos seamDeg 2 1) "도)"))
-  (gj-add-text bomStr (+ bx (* 50.0 formScale)) (+ by (* 3648.5469 formScale)) (* 45.0 formScale) 0.6 0.139626 256 "0")
-  (gj-add-text (strcat "2. MAIN PIPE OD " (rtos dMain 2 1) " / H=" (rtos hDist 2 1) " (SCALE 1:1, DIMSCALE=" (rtos dimScale 2 0) ")")
-               (+ bx (* 50.0 formScale)) (+ by (* 3548.5469 formScale)) (* 45.0 formScale) 0.6 0.139626 256 "0")
-
-  (gj-add-text (strcat "NO. " pageStr) (+ bx (* 2470.0 formScale)) (+ by (* 4000.0 formScale)) (* 50.0 formScale) 0.7 0.139626 256 "0")
-  (gj-add-text todayStr (+ bx (* 2470.0 formScale)) (+ by (* 3900.0 formScale)) (* 50.0 formScale) 0.7 0.139626 256 "0")
-  (gj-add-text (strcat "수량 x" (itoa qty)) (+ bx (* 1085.0 formScale)) (+ by (* 3950.0 formScale)) (* 200.0 formScale) 0.7 0.139626 256 "0")
-
-  ;; 3. Scaled Dooshin Logo Solid Hatch Helper
-  (defun make-hatch-loop ( pts col rgb / ent plObj hObj outerLoop tCol )
+  ;; 3. Dooshin 3-Color Logo Solid Hatch
+  (defun make-hatch-loop (pts col rgb / ent plObj hObj outerLoop tCol ok)
     (setq ent
       (entmakex
         (append
-          (list
-            '(0 . "LWPOLYLINE")
-            '(100 . "AcDbEntity")
-            '(8 . "0")
-            (if rgb
-              (cons 420 (+ (* (car rgb) 65536) (* (cadr rgb) 256) (caddr rgb)))
-              (cons 62 col)
-            )
-            '(100 . "AcDbPolyline")
-            (cons 90 (length pts))
-            '(70 . 1)
-          )
-          (mapcar '(lambda (p) (cons 10 (list (+ bx (* (car p) formScale)) (+ by (* (cadr p) formScale))))) pts)
-        )
-      )
-    )
+          (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity") '(8 . "0")
+            (if rgb (cons 420 (+ (* (car rgb) 65536) (* (cadr rgb) 256) (caddr rgb))) (cons 62 col))
+            '(100 . "AcDbPolyline") (cons 90 (length pts)) '(70 . 1))
+          (mapcar '(lambda (p) (cons 10 (list (+ bx (car p)) (+ by (cadr p))))) pts))))
+    (setq ok nil)
     (if (and ent sp)
       (progn
-        (setq plObj (vlax-ename->vla-object ent))
-        (setq hObj (vla-AddHatch sp 1 "SOLID" :vlax-false))
-        (if rgb
-          (progn
-            (setq tCol (vla-get-TrueColor hObj))
-            (vla-SetRGB tCol (car rgb) (cadr rgb) (caddr rgb))
-            (vla-put-TrueColor hObj tCol)
-          )
-          (vla-put-color hObj col)
-        )
-        (setq outerLoop (vlax-make-safearray vlax-vbObject '(0 . 0)))
-        (vlax-safearray-fill outerLoop (list plObj))
-        (vla-AppendOuterLoop hObj outerLoop)
-        (vla-Evaluate hObj)
-        (vla-delete plObj)
-      )
-    )
+        (setq ok (vl-catch-all-apply '(lambda ()
+           (setq plObj (vlax-ename->vla-object ent))
+           (setq hObj (vla-AddHatch sp 1 "SOLID" :vlax-false))
+           (if rgb (progn (setq tCol (vla-get-TrueColor hObj)) (vla-SetRGB tCol (car rgb) (cadr rgb) (caddr rgb)) (vla-put-TrueColor hObj tCol)) (vla-put-color hObj col))
+           (setq outerLoop (vlax-make-safearray vlax-vbObject '(0 . 0)))
+           (vlax-safearray-fill outerLoop (list plObj))
+           (vla-AppendOuterLoop hObj outerLoop) (vla-Evaluate hObj) (vla-delete plObj) T)))
+        (if (vl-catch-all-error-p ok) (setq ok nil))))
   )
 
+  ;; (1) Blue 영역 (RGB 1, 1, 254, 519 정점)
   (make-hatch-loop
     '(
         (2897.6865 4091.5374) (2897.4101 4092.2810) (2897.1283 4093.0226) (2896.8409 4093.7620) (2896.5477 4094.4992)
@@ -467,7 +308,7 @@
     '(1 1 254)
   )
 
-  ;; (2) Dooshin Logo White Region
+  ;; (2) White 영역 (Color 256 ByLayer, 824 정점)
   (make-hatch-loop
     '(
         (2866.9231 4131.4140) (2867.1147 4131.8968) (2867.3094 4132.3782) (2867.5067 4132.8586) (2867.7055 4133.3384)
@@ -640,7 +481,7 @@
     nil
   )
 
-  ;; (3) Dooshin Logo Red Region
+  ;; (3) Red 영역 (RGB 254, 1, 1, 320 정점)
   (make-hatch-loop
     '(
         (2821.2970 4091.2397) (2821.0627 4092.3644) (2820.8335 4093.4901) (2820.6093 4094.6168) (2820.3900 4095.7445)
@@ -712,359 +553,109 @@
     '(254 1 1)
   )
 
+  ;; ===================================================================
+  ;; LEFT ZONE (X = bx + 50): USER CP TUBES (1-7) + COMBO + WEIGHT SUMMARY
+  ;; ===================================================================
+  (dcp-text "[ 각관류 ]" 50.0 3550.0 50.0 0.7 0.0 3 "0" bx by)
+  (dcp-text "1. 각관 100x100x4.2t-2651-7EA (N:234.5kg / G:234.5kg) - 양쪽 마구리" 50.0 3400.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "-> 마구리: 8번(94x94) 6EA + 9번(94x194) 4EA = 총 14개소" 110.0 3330.0 32.0 0.68 0.0 2 "0" bx by)
+  (dcp-text "2. 각관 100x100x4.2t-3060-5EA (N:193.3kg / G:193.3kg)" 50.0 3200.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "3. 각관 100x100x4.2t-539-9EA (N:61.3kg / G:61.3kg)" 50.0 3070.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "4. 각관 100x50x4.2t-2560-2EA (N:47.8kg / G:47.8kg)" 50.0 2940.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "5. 각관 100x50x4.2t-3160-2EA (N:59.0kg / G:59.0kg)" 50.0 2810.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "6. 각관 100x50x4.2t-350-36EA (N:117.6kg / G:117.6kg) - 기둥들" 50.0 2680.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "7. 각관 50x50x4.2t-450-4EA (N:10.9kg / G:10.9kg) - 코너 기둥" 50.0 2550.0 42.0 0.68 0.0 4 "0" bx by)
+  (dcp-text "-> 코너 150x50 대체: 100x50(350) + 50x50(450) 폭 150 맞춤" 110.0 2480.0 32.0 0.68 0.0 2 "0" bx by)
 
-  ;; 4. LEFT ZONE: 1:1 BENDING SHOP DRAWING
-  (setq cxB (/ (+ bx splitX) 2.0))
-  (setq cyB (+ by (* 1700.0 formScale) (* 0.5 (- rM hDist))))
+  ;; 1:1 150-Width Combination Detail (with tube corner R)
+  (dcp-text "[각관 폭 150 맞춤 상세 (1:1)]" 50.0 2250.0 40.0 0.7 0.0 3 "0" bx by)
+  (dcp-rrect 170.0 2050.0 50.0 100.0 8.4 "0" 4 bx by)
+  (dcp-rrect 174.2 2054.2 41.6  91.6 4.2 "0" 4 bx by)
+  (dcp-rrect 170.0 2000.0 50.0  50.0 8.4 "0" 3 bx by)
+  (dcp-rrect 174.2 2004.2 41.6  41.6 4.2 "0" 3 bx by)
+  (dcp-text "100x50x4.2t (L=350)" 310.0 2090.0 32.0 0.7 0.0 4 "0" bx by)
+  (dcp-text "50x50x4.2t (L=450, 코너)" 310.0 2010.0 32.0 0.7 0.0 3 "0" bx by)
+  (dcp-dim-lin 170.0 2000.0 220.0 2000.0 195.0 1955.0 bx by)
+  (dcp-dim-lin 220.0 2000.0 220.0 2050.0 270.0 2025.0 bx by)
+  (dcp-dim-lin 220.0 2050.0 220.0 2150.0 270.0 2100.0 bx by)
+  (dcp-dim-lin 170.0 2000.0 170.0 2150.0 115.0 2075.0 bx by)
 
-  (gj-add-text "벤딩 제작도 (BENDING VIEW, SCALE 1:1)"
-               (+ bx (* 100.0 formScale)) (+ by (* 3250.0 formScale)) (* 45.0 formScale) 0.75 0.0 3 "0")
-  (gj-add-text (strcat "OD %%C" (rtos dBranch 2 1) " x " (rtos thk 2 1) "t (MAIN %%C" (rtos dMain 2 1) ")")
-               (+ bx (* 100.0 formScale)) (+ by (* 3180.0 formScale)) (* 35.0 formScale) 0.75 0.0 7 "0")
+  ;; Total Weight Summary
+  (dcp-line 50.0 290.0 1430.0 290.0 "0" 256 bx by)
+  (dcp-text "TOTAL : 15 ITEMS | Net: 760.3kg / Gross: 768.4kg" 50.0 200.0 46.0 0.7 0.0 3 "0" bx by)
 
-  ;; Main Pipe Reference Circle (1:1)
-  (gj-add-circle (list cxB cyB) rM "PL" 256)
-  ;; Centerlines
-  (gj-add-line (list (- cxB (+ rM 100.0)) cyB) (list (+ cxB (+ rM 100.0)) cyB) "CL" 256)
-  (gj-add-line (list cxB (+ cyB (+ rM 100.0))) (list cxB (- cyB (+ hDist 100.0))) "CL" 256)
+  ;; ===================================================================
+  ;; RIGHT ZONE (X = bx + 1535): 1:1 FABRICATION DRAWINGS (ITEMS 8-15)
+  ;; ===================================================================
+  (dcp-text "[단품도 - 1:1 제작도]" 1535.0 3550.0 50.0 0.7 0.0 3 "0" bx by)
 
-  ;; Branch Outer Walls, Bottom End, Inner Hidden Walls, and Saddle Arc (1:1)
-  (gj-add-line (list (- cxB rBo) (- cyB hDist)) (list (+ cxB rBo) (- cyB hDist)) "0" 256)
-  (gj-add-line (list (- cxB rBo) (- cyB hDist)) (list (- cxB rBo) (- cyB yInt)) "0" 256)
-  (gj-add-line (list (+ cxB rBo) (- cyB hDist)) (list (+ cxB rBo) (- cyB yInt)) "0" 256)
-  (gj-add-line (list (- cxB rBo) (- cyB yInt)) (list (- cxB rBi) (- cyB yInt)) "0" 256)
-  (gj-add-line (list (+ cxB rBo) (- cyB yInt)) (list (+ cxB rBi) (- cyB yInt)) "0" 256)
-  (gj-add-line (list (- cxB rBi) (- cyB hDist)) (list (- cxB rBi) (- cyB yInt)) "HL" 256)
-  (gj-add-line (list (+ cxB rBi) (- cyB hDist)) (list (+ cxB rBi) (- cyB yInt)) "HL" 256)
-  (gj-add-arc (list cxB cyB) rM (+ pi (atan yInt rBi)) (- (* 2.0 pi) (atan yInt rBi)) "0" 256)
+  ;; Item 8: 4.5tx94x94-6EA (End Cap with R6 corners)
+  (dcp-text "8. 4.5tx94x94-6EA (N:3.7kg / G:4.6kg) - 마구리" 1535.0 3420.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-rrect 1635.0 3260.0 94.0 94.0 6.0 "0" 4 bx by)
+  (dcp-dim-lin 1635.0 3260.0 1729.0 3260.0 1682.0 3220.0 bx by)
+  (dcp-dim-lin 1729.0 3260.0 1729.0 3354.0 1785.0 3307.0 bx by)
 
-  ;; Native Dimensions on DIMENSIONS layer (1:1 with DIMSCALE = 10 * formScale)
-  (setvar "CLAYER" "DIMENSIONS")
-  (gj-cmd-dim (list (- cxB rM) cyB) (list (+ cxB rM) cyB) (list cxB (+ cyB rM (* 18.0 dimScale))) (strcat "%%C" (rtos dMain 2 1)))
-  (gj-cmd-dim (list (- cxB rBo) (- cyB hDist)) (list (+ cxB rBo) (- cyB hDist)) (list cxB (- cyB hDist (* 20.0 dimScale))) (strcat "%%C" (rtos dBranch 2 1)))
-  (gj-cmd-dim (list (+ cxB rBo) cyB) (list (+ cxB rBo) (- cyB hDist)) (list (+ cxB rM (* 25.0 dimScale)) (- cyB (* 0.5 hDist))) "")
-  (gj-cmd-dim (list (+ cxB rBo) (- cyB yInt)) (list (+ cxB rBo) (- cyB hDist)) (list (+ cxB rBo (* 14.0 dimScale)) (- cyB (* 0.5 (+ yInt hDist)))) "")
-  (gj-cmd-dim (list cxB (- cyB rM)) (list cxB (- cyB hDist)) (list (- cxB rBo (* 14.0 dimScale)) (- cyB (* 0.5 (+ rM hDist)))) "")
-  (setvar "CLAYER" "0")
+  ;; Item 9: 4.5tx94x194-4EA (Double End Cap with R6 corners)
+  (dcp-text "9. 4.5tx94x194-4EA (N:2.6kg / G:3kg) - 2연결 마구리" 1535.0 3100.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-rrect 1635.0 2940.0 94.0 194.0 6.0 "0" 4 bx by)
+  (dcp-dim-lin 1635.0 2940.0 1729.0 2940.0 1682.0 2900.0 bx by)
+  (dcp-dim-lin 1729.0 2940.0 1729.0 3134.0 1785.0 3037.0 bx by)
 
-  ;; 5. RIGHT ZONE: 1:1 CUTTING FLAT PATTERN (N-piece split + Seam Angle)
-  (setq oxD (+ splitX (/ (- (+ bx formW) splitX pieceW) 2.0)))
-  (setq oyD (+ by (- (* 3050.0 formScale) totalDevH)))
-  (if (< oyD (+ by 350.0)) (setq oyD (+ by 350.0)))
+  ;; Item 10: 22tx100x100-9EA
+  (dcp-text "10. 22tx100x100-9EA (N:15.0kg / G:15.5kg)" 1535.0 2780.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-rect 1635.0 2620.0 100.0 100.0 "0" 4 bx by)
+  (dcp-circle 1685.0 2670.0 11.0 "0" 4 bx by)
+  (dcp-dim-dia (entlast) 1685.0 2670.0 11.0 45.0 bx by)
+  (dcp-dim-lin 1635.0 2620.0 1735.0 2620.0 1685.0 2580.0 bx by)
+  (dcp-dim-lin 1735.0 2620.0 1735.0 2720.0 1790.0 2670.0 bx by)
 
-  (gj-add-text (strcat "절단 전개도 (SCALE 1:1, 분할위치 " (rtos seamDeg 2 1) "도)")
-               (+ splitX (* 100.0 formScale)) (+ by (* 3250.0 formScale)) (* 45.0 formScale) 0.75 0.0 3 "0")
-  (gj-add-text (strcat "PLATE: " (rtos thk 2 1) "t x " (rtos pieceW 2 1) " x " (rtos lMax 2 1) " (1EA/SET)")
-               (+ splitX (* 100.0 formScale)) (+ by (* 3180.0 formScale)) (* 35.0 formScale) 0.75 0.0 7 "0")
+  ;; Item 11: 10tx100x100-4EA (L-shaped corner plate)
+  (dcp-text "11. 10tx100x100-4EA (N:3.1kg / G:3.1kg)" 1535.0 2450.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-poly '((1635.0 2290.0) (1735.0 2290.0) (1735.0 2340.0) (1685.0 2340.0) (1685.0 2390.0) (1635.0 2390.0)) T "0" 4 bx by)
+  (dcp-dim-lin 1635.0 2290.0 1735.0 2290.0 1685.0 2250.0 bx by)
+  (dcp-dim-lin 1635.0 2290.0 1635.0 2390.0 1580.0 2340.0 bx by)
+  (dcp-dim-lin 1735.0 2290.0 1735.0 2340.0 1785.0 2315.0 bx by)
 
-  ;; Curve segment count: user-specified (>=16) or auto (~12mm chord, multiple of 4)
-  (if (and segCountIn (>= segCountIn 16))
-    (setq nSegPiece segCountIn)
-    (if (= nParts 1)
-      (setq nSegPiece (max 72 (* 4 (fix (+ (/ pieceW 48.0) 0.9999)))))
-      (setq nSegPiece (max 18 (fix (+ (/ pieceW 12.0) 0.9999))))
-    )
-  )
+  ;; Item 12: 10tx100x150-4EA (Rectangle)
+  (dcp-text "12. 10tx100x150-4EA (N:3.5kg / G:4.7kg)" 1535.0 2120.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-rect 1635.0 1900.0 100.0 150.0 "0" 4 bx by)
+  (dcp-dim-lin 1635.0 1900.0 1735.0 1900.0 1685.0 1860.0 bx by)
+  (dcp-dim-lin 1735.0 1900.0 1735.0 2050.0 1790.0 1975.0 bx by)
 
-  (setq k 0)
-  (while (< k nParts)
-    (setq oyK (+ oyD (* (- nParts 1 k) gapY)))
-    (setq ptsDev nil)
-    (setq hPeak 0.0)
-    (setq i 0)
-    (while (<= i nSegPiece)
-      (setq theta (+ (/ pi 2.0) seamRad (/ (* 2.0 pi (+ k (/ (float i) nSegPiece))) (float nParts))))
-      (setq sVal (/ (* pieceW i) (float nSegPiece)))
-      (setq xLoc (* rBi (cos theta)))
-      (setq ySaddle (sqrt (- (* rM rM) (* xLoc xLoc))))
-      (setq hVal (- hDist ySaddle))
-      (if (= i 0) (setq hStart hVal))
-      (if (= i nSegPiece) (setq hEnd hVal))
-      (if (> hVal hPeak) (setq hPeak hVal))
-      (setq ptsDev (append ptsDev (list (list (+ oxD sVal) (+ oyK hVal)))))
-      (setq i (1+ i))
-    )
-    (setq ptsDev (append ptsDev (list (list (+ oxD pieceW) oyK) (list oxD oyK))))
-    (gj-add-pline ptsDev T "0" 256)
+  ;; Item 13: 10tx100x130-4EA (Both ends R50 semicircle)
+  (dcp-text "13. 10tx100x130-4EA (N:3.4kg / G:4.8kg)" 1535.0 1720.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-slot-v 1635.0 1520.0 100.0 130.0 "0" 4 bx by)
+  (dcp-dim-lin 1635.0 1520.0 1735.0 1520.0 1685.0 1480.0 bx by)
+  (dcp-dim-lin 1735.0 1520.0 1735.0 1650.0 1795.0 1585.0 bx by)
 
-    (if (> nParts 1)
-      (gj-add-text (strcat "PART #" (itoa (1+ k)) "/" (itoa nParts) " (" (rtos pieceW 2 1) " x " (rtos hPeak 2 1) ")")
-                   oxD (+ oyK hPeak (* 6.0 dimScale)) (* 30.0 formScale) 0.75 0.0 3 "0")
-      (foreach q '(0.0 0.25 0.5 0.75)
-        (setq uRaw (- q (/ (float seamDeg) 360.0)))
-        (setq uFrac (- uRaw (fix (if (< uRaw 0.0) (- uRaw 0.999999) uRaw))))
-        (while (< uFrac 0.0) (setq uFrac (+ uFrac 1.0)))
-        (while (>= uFrac 1.0) (setq uFrac (- uFrac 1.0)))
-        (if (and (> uFrac 0.001) (< uFrac 0.999))
-          (gj-add-line (list (+ oxD (* pieceW uFrac)) (- oyK 60.0))
-                       (list (+ oxD (* pieceW uFrac)) (+ oyK hPeak 60.0)) "CL" 256)
-        )
-      )
-    )
+  ;; Item 14: 50tx%%c60-4EA (circle only)
+  (dcp-text "14. 50tx%%c60-4EA (N:4.4kg / G:7.7kg)" 1535.0 1320.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-circle 1665.0 1210.0 30.0 "0" 4 bx by)
+  (dcp-dim-dia (entlast) 1665.0 1210.0 30.0 45.0 bx by)
 
-    ;; Native Dimensions on each flat pattern piece
-    (setvar "CLAYER" "DIMENSIONS")
-    (gj-cmd-dim (list oxD oyK) (list (+ oxD pieceW) oyK) (list (+ oxD (* 0.5 pieceW)) (- oyK (* 14.0 dimScale))) "")
-    (gj-cmd-dim (list oxD oyK) (list oxD (+ oyK hStart)) (list (- oxD (* 12.0 dimScale)) (+ oyK (* 0.5 hStart))) "")
-    (gj-cmd-dim (list (+ oxD pieceW) oyK) (list (+ oxD pieceW) (+ oyK hEnd)) (list (+ oxD pieceW (* 12.0 dimScale)) (+ oyK (* 0.5 hEnd))) "")
-    (setvar "CLAYER" "0")
+  ;; Item 15: 12tx20x40-4EA
+  (dcp-text "15. 12tx20x40-4EA (N:0.2kg / G:0.6kg)" 1535.0 1010.0 42.0 0.7 0.0 4 "0" bx by)
+  (dcp-poly '((1635.0 890.0) (1655.0 890.0) (1635.0 930.0)) T "0" 4 bx by)
+  (dcp-dim-lin 1635.0 890.0 1655.0 890.0 1645.0 850.0 bx by)
+  (dcp-dim-lin 1635.0 890.0 1635.0 930.0 1590.0 910.0 bx by)
 
-    (setq k (1+ k))
-  )
-
-  ;; Restore system variables
-  (setvar "OSMODE" oldOsm)
-  (setvar "CMDECHO" oldEcho)
-  (setvar "CLAYER" oldLyr)
-  (setvar "DIMSCALE" oldDimScale)
-  (if doc (vla-EndUndoMark doc) (command "_.UNDO" "_End"))
-
-  (princ (strcat "\n[GAJIGWAN] Completed 1:1! FormScale=" (rtos formScale 2 2) "x, DIMSCALE=" (rtos dimScale 2 1) ", Parts=" (itoa nParts) ", Seam=" (rtos seamDeg 2 0) "deg, PieceW=" (rtos pieceW 2 2) ", L_min=" (rtos lMin 2 2) ", L_max=" (rtos lMax 2 2)))
+  (setvar "OSMODE" oldosm)
+  (setvar "DIMSCALE" olddim)
+  (setvar "CLAYER" oldlay)
+  (if doc (vl-catch-all-apply 'vla-EndUndoMark (list doc)))
+  (setq *error* olderr)
+  (princ "\n[ H54GV ] 두신이엔지 양식 덮개중자 CP(v4.0) 작성 완료.")
   (princ)
 )
 
-;;; Helper: Write temporary DCL file for branch pipe input dialog
-(defun gj-write-dcl ( / dclPath f )
-  (setq dclPath (strcat (getvar "TEMPPREFIX") "gajigwan_dlg.dcl"))
-  (setq f (open dclPath "w"))
-  (if f
-    (progn
-      (foreach ln
-        '(
-          "gajigwan_dlg : dialog {"
-          "  label = \"두신이엔지 가지관 단품가공도 & 전개도 생성기 (v1.6)\";"
-          "  : boxed_column {"
-          "    label = \"표제란 정보 (Title Block)\";"
-          "    : row {"
-          "      : edit_box { key = \"cust\"; label = \"CUSTOMER:\"; edit_width = 20; }"
-          "      : button { key = \"btn_pick_cust\"; label = \"Pick\"; fixed_width = true; width = 5; }"
-          "    }"
-          "    : row {"
-          "      : edit_box { key = \"proj\"; label = \"PROJECT:\"; edit_width = 20; }"
-          "      : button { key = \"btn_pick_proj\"; label = \"Pick\"; fixed_width = true; width = 5; }"
-          "    }"
-          "    : row {"
-          "      : edit_box { key = \"dwgno\"; label = \"DWG NO.:\"; edit_width = 20; }"
-          "      : button { key = \"btn_pick_dwgno\"; label = \"Pick\"; fixed_width = true; width = 5; }"
-          "    }"
-          "    : row {"
-          "      : edit_box { key = \"page\"; label = \"페이지 (NO.):\"; edit_width = 8; }"
-          "      : edit_box { key = \"qty\"; label = \"수량 (EA):\"; edit_width = 8; }"
-          "    }"
-          "  }"
-          "  : boxed_column {"
-          "    label = \"가지관 치수 입력 (mm)\";"
-          "    : edit_box { key = \"dMain\"; label = \"메인관 외경 (Main OD):\"; edit_width = 14; }"
-          "    : edit_box { key = \"dBranch\"; label = \"가지관 외경 (Branch OD):\"; edit_width = 14; }"
-          "    : edit_box { key = \"thk\"; label = \"가지관 두께 (t):\"; edit_width = 14; }"
-          "    : edit_box { key = \"hDist\"; label = \"메인관 중심 ~ 끝단 거리 (H):\"; edit_width = 14; }"
-          "  }"
-          "  : boxed_column {"
-          "    label = \"분할 각도 / 곡선 세그먼트 / 양식 설정\";"
-          "    : row {"
-          "      : edit_box { key = \"seamDeg\"; label = \"분할 각도 (0,22.5,45,90):\"; edit_width = 8; }"
-          "      : edit_box { key = \"fscale\"; label = \"양식배율 (0=자동):\"; edit_width = 6; }"
-          "    }"
-          "    : edit_box { key = \"segCnt\"; label = \"곡선 세그먼트 수 (0=자동 ~12mm):\"; edit_width = 10; }"
-          "    : text { key = \"recGuide\"; label = \"Ø별 추천(12mm): Ø300=80 | Ø500=132 | Ø800=208 | Ø1000=260 | Ø1200=312 | Ø1500=392\"; }"
-          "  }"
-          "  : text { key = \"err\"; label = \"\"; }"
-          "  ok_cancel;"
-          "}"
-        )
-        (write-line ln f)
-      )
-      (close f)
-    )
-  )
-  dclPath
-)
-
-;;; Helper: Update live recommended segment count in DCL
-(defun gj-update-rec ( / bVal tVal wTmp recN stepMm )
-  (setq bVal (atof (get_tile "dBranch")))
-  (setq tVal (atof (get_tile "thk")))
-  (if (> bVal tVal)
-    (progn
-      (setq wTmp (* pi (- bVal tVal)))
-      (setq recN (max 72 (* 4 (fix (+ (/ wTmp 48.0) 0.9999)))))
-      (setq stepMm (/ wTmp (float recN)))
-      (set_tile "err" (strcat "현재 Ø" (rtos bVal 2 1) " 추천 세그먼트: " (itoa recN) "개 (약 " (rtos stepMm 2 1) "mm 간격)"))
-    )
-  )
-)
-
-;;; Interactive Command (DCL Dialog): GAJIGWAN
-(defun c:GAJIGWAN ( / dclPath dclId res pt pickRes
-                      vCust vProj vDwg vPage vQty vMain vBranch vThk vH vSeam vFscale vSeg
-                      qInt mVal bVal tVal hVal seamVal fVal segInt )
-  ;; Initialize persistent defaults
-  (if (null *gj-last-cust*) (setq *gj-last-cust* "일광메탈포밍"))
-  (if (null *gj-last-proj*) (setq *gj-last-proj* "--"))
-  (if (null *gj-last-dwg*) (setq *gj-last-dwg* "COC-COC-88006007"))
-  (if (null *gj-last-page*) (setq *gj-last-page* "1"))
-  (if (null *gj-last-qty*) (setq *gj-last-qty* "1"))
-  (if (null *gj-last-main*) (setq *gj-last-main* "1526.0"))
-  (if (null *gj-last-branch*) (setq *gj-last-branch* "1219.2"))
-  (if (null *gj-last-thk*) (setq *gj-last-thk* "9.0"))
-  (if (null *gj-last-h*) (setq *gj-last-h* "985.0"))
-  (if (null *gj-last-seam*) (setq *gj-last-seam* "0"))
-  (if (null *gj-last-fscale*) (setq *gj-last-fscale* "0"))
-  (if (null *gj-last-seg*) (setq *gj-last-seg* "0"))
-
-  ;; Loop so Pick buttons can dismiss, pick on screen, then reopen dialog
-  (setq res 101)
-  (while (> res 100)
-  (setq dclPath (gj-write-dcl))
-  (setq dclId (load_dialog dclPath))
-  (if (or (null dclId) (< dclId 0))
-    (progn
-      (princ "\n[ERROR] Failed to load DCL dialog. Running CLI fallback...")
-      (c:GAJIGWAN_CLI)
-    )
-    (progn
-      (if (not (new_dialog "gajigwan_dlg" dclId))
-        (progn
-          (unload_dialog dclId)
-          (princ "\n[ERROR] Failed to initialize dialog.")
-        )
-        (progn
-          (set_tile "cust" *gj-last-cust*)
-
-          ;; Handle pick-from-screen buttons (101=CUST 102=PROJ 103=DWGNO)
-          (cond
-            ((= res 101)
-             (setq pickRes (gj-pick-text))
-             (if pickRes (setq *gj-last-cust* pickRes))
-            )
-            ((= res 102)
-             (setq pickRes (gj-pick-text))
-             (if pickRes (setq *gj-last-proj* pickRes))
-            )
-            ((= res 103)
-             (setq pickRes (gj-pick-text))
-             (if pickRes (setq *gj-last-dwg* pickRes))
-            )
-          )
-          (set_tile "proj" *gj-last-proj*)
-          (set_tile "dwgno" *gj-last-dwg*)
-          (set_tile "page" *gj-last-page*)
-          (set_tile "qty" *gj-last-qty*)
-          (set_tile "dMain" *gj-last-main*)
-          (set_tile "dBranch" *gj-last-branch*)
-          (set_tile "thk" *gj-last-thk*)
-          (set_tile "hDist" *gj-last-h*)
-          (set_tile "seamDeg" *gj-last-seam*)
-          (set_tile "fscale" *gj-last-fscale*)
-          (set_tile "segCnt" *gj-last-seg*)
-          (gj-update-rec)
-
-          (action_tile "dBranch" "(gj-update-rec)")
-          (action_tile "thk" "(gj-update-rec)")
-
-          (action_tile "btn_pick_cust"  "(done_dialog 101)")
-          (action_tile "btn_pick_proj"  "(done_dialog 102)")
-          (action_tile "btn_pick_dwgno" "(done_dialog 103)")
-
-          (action_tile "accept"
-            (strcat
-              "(setq vCust (get_tile \"cust\"))"
-              "(setq vProj (get_tile \"proj\"))"
-              "(setq vDwg (get_tile \"dwgno\"))"
-              "(setq vPage (get_tile \"page\"))"
-              "(setq vQty (get_tile \"qty\"))"
-              "(setq vMain (get_tile \"dMain\"))"
-              "(setq vBranch (get_tile \"dBranch\"))"
-              "(setq vThk (get_tile \"thk\"))"
-              "(setq vH (get_tile \"hDist\"))"
-              "(setq vSeam (get_tile \"seamDeg\"))"
-              "(setq vFscale (get_tile \"fscale\"))"
-              "(setq vSeg (get_tile \"segCnt\"))"
-              "(setq qInt (atoi vQty) mVal (atof vMain) bVal (atof vBranch) tVal (atof vThk) hVal (atof vH) seamVal (atof vSeam) fVal (atof vFscale) segInt (atoi vSeg))"
-              "(cond"
-              "  ((< qInt 1) (set_tile \"err\" \"[오류] 수량은 1 이상이어야 합니다.\"))"
-              "  ((or (<= mVal 0.0) (<= bVal 0.0) (<= tVal 0.0) (<= hVal 0.0)) (set_tile \"err\" \"[오류] 모든 치수는 0보다 커야 합니다.\"))"
-              "  ((>= bVal mVal) (set_tile \"err\" \"[오류] 가지관 외경은 메인관 외경보다 작아야 합니다.\"))"
-              "  ((>= (* 2.0 tVal) bVal) (set_tile \"err\" \"[오류] 두께(t)가 가지관 반지름 이상입니다.\"))"
-              "  ((<= hVal (/ mVal 2.0)) (set_tile \"err\" \"[오류] 거리 H는 메인관 반지름보다 커야 합니다.\"))"
-              "  ((< fVal 0.0) (set_tile \"err\" \"[오류] 양식 배율은 0(자동) 이상이어야 합니다.\"))"
-              "  ((and (/= segInt 0) (< segInt 16)) (set_tile \"err\" \"[오류] 세그먼트 수는 0(자동) 또는 16 이상이어야 합니다.\"))"
-              "  (T (done_dialog 1))"
-              ")"
-            )
-          )
-          (action_tile "cancel" "(done_dialog 0)")
-
-          (setq res (start_dialog))
-          (unload_dialog dclId)
-
-          (if (= res 1)
-            (progn
-              (setq *gj-last-cust* (if (= vCust "") "일광메탈포밍" vCust))
-              (setq *gj-last-proj* (if (= vProj "") "--" vProj))
-              (setq *gj-last-dwg* (if (= vDwg "") "COC-COC-88006007" vDwg))
-              (setq *gj-last-page* (if (= vPage "") "1" vPage))
-              (setq *gj-last-qty* vQty)
-              (setq *gj-last-main* vMain)
-              (setq *gj-last-branch* vBranch)
-              (setq *gj-last-thk* vThk)
-              (setq *gj-last-h* vH)
-              (setq *gj-last-seam* vSeam)
-              (setq *gj-last-fscale* vFscale)
-              (setq *gj-last-seg* vSeg)
-
-              (setq pt (getpoint "\n두신이엔지 가지관 단품도 배치 기준점(좌하단) 클릭 [기본 0,0]: "))
-              (if (null pt) (setq pt (list 0.0 0.0 0.0)))
-              (draw-gajigwan-cp pt *gj-last-cust* *gj-last-proj* *gj-last-dwg* *gj-last-page* qInt mVal bVal tVal hVal seamVal 1 fVal segInt)
-            )
-            (princ "\n[GAJIGWAN] Cancelled by user.")
-          )
-        )
-      )
-    )
-  )
-  )  ; end (while (> res 100))
+(defun c:H54GV_CP ( / pt)
+  (setq pt (getpoint "\n두신이엔지 CP 배치 기준점(좌하단) 클릭 [기본 8400,-2200]: "))
+  (if (null pt) (setq pt (list 8400.0 -2200.0 0.0)))
+  (dcp-draw-all pt)
+  (command "_.ZOOM" "E")
   (princ)
 )
 
-;;; Command-Line Fallback: GAJIGWAN_CLI
-(defun c:GAJIGWAN_CLI ( / pt cust proj dwgno pageStr qty dMain dBranch thk hDist tmp )
-  (setq pt (getpoint "\n두신이엔지 가지관 단품도 배치 기준점(좌하단) 클릭 [기본 0,0]: "))
-  (if (null pt) (setq pt (list 0.0 0.0 0.0)))
-
-  (setq cust (getstring T "\nCUSTOMER 입력 [기본 일광메탈포밍]: "))
-  (if (= cust "") (setq cust "일광메탈포밍"))
-
-  (setq proj (getstring T "\nPROJECT 입력 [기본 --]: "))
-  (if (= proj "") (setq proj "--"))
-
-  (setq dwgno (getstring T "\nDWG NO. 입력 [기본 COC-COC-88006007]: "))
-  (if (= dwgno "") (setq dwgno "COC-COC-88006007"))
-
-  (setq pageStr (getstring T "\n페이지 번호 입력 [기본 1]: "))
-  (if (= pageStr "") (setq pageStr "1"))
-
-  (setq tmp (getint "\n수량 입력 [기본 1]: "))
-  (setq qty (if tmp tmp 1))
-
-  (setq tmp (getreal "\n메인관 외경 입력 (mm) [기본 1526.0]: "))
-  (setq dMain (if tmp tmp 1526.0))
-
-  (setq tmp (getreal "\n가지관 외경 입력 (mm) [기본 1219.2]: "))
-  (setq dBranch (if tmp tmp 1219.2))
-
-  (setq tmp (getreal "\n가지관 두께 t 입력 (mm) [기본 9.0]: "))
-  (setq thk (if tmp tmp 9.0))
-
-  (setq tmp (getreal "\n메인관 중심~가지관 끝단 거리 H 입력 (mm) [기본 985.0]: "))
-  (setq hDist (if tmp tmp 985.0))
-
-  (draw-gajigwan-cp pt cust proj dwgno pageStr qty dMain dBranch thk hDist 0.0 1 0.0 0)
-  (princ)
-)
-
-;;; Korean Command Alias: 가지관
-(defun c:가지관 () (c:GAJIGWAN))
-
-(princ "\n[GAJIGWAN_CP.lsp loaded] Type GAJIGWAN or 가지관 to run.")
+(defun c:덮개중자CP ( / ) (c:H54GV_CP))
+(princ "\n[H54GV_DUKGAE_CP v4.0] loaded. Type H54GV_CP or 덮개중자CP to run.\n")
 (princ)

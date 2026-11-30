@@ -22,6 +22,11 @@ Integrated from `Mechanical-AI-Skill` and `cad-dxf-skill` best practices for wel
    - Check bolt/pin clearances (e.g., `Ø27 THRU` for M24 bolts, `Ø20` pin tolerances).
 2. **Symmetry & Opposite-Hand (LH/RH) Check**:
    - When multiple `STAND` or `FRAME` assemblies exist in one DWG (e.g., `45801052` & `45801053`), verify whether the second assembly is mirror-symmetric (`대칭`) or requires its own dedicated Danpoom sheet.
+3. **Hollow Section Corner Radius & End-Cap (`마구리`) Check**:
+   - Rectangular/square tubes (`각관`) always have corner radii (`R_out`, `r_in = R_out - t`, reference `C:\Users\like\OneDrive\문서\steel-lisp\steel.lsp` for tube/H-beam/channel profiles).
+   - End-cap plates (`마구리`, e.g., `4.5tx94x94`, `4.5tx94x194`) must include corner radii (e.g., `R6`) matching the tube inner/outer profile, and tube cut length must deduct `2 × t_cap` when capped on both ends.
+   - Never assume 1:1 plate shapes are simple rectangles—verify actual geometry (L-shaped corner plates, double-semicircle slot plates, gusset triangles) against assembly views/DWG polylines before drawing CP.
+   - For cylindrical/round plates with thickness in the label (e.g., `50txØ60`), draw only the 1:1 top-view circle (`Ø60`) for cutting—never draw a `50×60` side-view rectangle.
 
 ---
 
